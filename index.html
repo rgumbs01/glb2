@@ -1,10 +1,70 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Powerscroft VR with Virtual Gamepad</title>
   <script src="https://aframe.io/releases/0.9.2/aframe.min.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #dpad {
+      position: fixed;
+      left: 24px;
+      bottom: 24px;
+      z-index: 9999;
+      display: grid;
+      grid-template-columns: 64px 64px 64px;
+      grid-template-rows: 64px 64px 64px;
+      gap: 8px;
+    }
+
+    .pad-btn {
+      background: rgba(20, 20, 30, 0.72);
+      color: #ffffff;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-radius: 14px;
+      font-family: sans-serif;
+      font-size: 13px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: none;
+    }
+
+    .pad-btn:active,
+    .pad-btn.active {
+      background: rgba(255, 255, 255, 0.35);
+      transform: scale(0.96);
+    }
+
+    #btn-up    { grid-column: 2; grid-row: 1; }
+    #btn-left  { grid-column: 1; grid-row: 2; }
+    #btn-right { grid-column: 3; grid-row: 2; }
+    #btn-down  { grid-column: 2; grid-row: 3; }
+  </style>
 </head>
 <body>
-  <a-scene>
+  <!-- Virtual Gamepad (Up = Forward, Down = Backward, Left = Left, Right = Right) -->
+  <div id="dpad" aria-label="Virtual Gamepad">
+    <button id="btn-up" class="pad-btn" type="button">UP</button>
+    <button id="btn-left" class="pad-btn" type="button">LEFT</button>
+    <button id="btn-right" class="pad-btn" type="button">RIGHT</button>
+    <button id="btn-down" class="pad-btn" type="button">DOWN</button>
+  </div>
+
+  <a-scene gamepad-mover="rigId: #rig; speed: 4.5;">
     <a-assets>
       <a-asset-item id="powerscroft" src="powerscroft1.glb"></a-asset-item>
     </a-assets>
@@ -22,12 +82,102 @@
 
     <!-- Camera rig with gaze cursor -->
     <a-entity id="rig" position="0 0 0">
-      <a-camera>
+      <a-camera look-controls="enabled: true" wasd-controls="enabled: false">
         <a-cursor fuse="false"></a-cursor>
       </a-camera>
       <!-- Gear VR controller -->
       <a-entity gearvr-controls></a-entity>
     </a-entity>
   </a-scene>
+
+  <script>
+    const moveState = {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false
+    };
+
+    function bindPadButton(id, dir) {
+      const el = document.getElementById(id);
+      const setActive = function (active) {
+        moveState[dir] = active;
+        el.classList.toggle('active', active);
+      };
+
+      el.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (el.setPointerCapture) {
+          el.setPointerCapture(e.pointerId);
+        }
+        setActive(true);
+      });
+
+      const release = function (e) {
+        e.preventDefault();
+        setActive(false);
+      };
+
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('lostpointercapture', function () {
+        setActive(false);
+      });
+    }
+
+    bindPadButton('btn-up', 'forward');
+    bindPadButton('btn-down', 'backward');
+    bindPadButton('btn-left', 'left');
+    bindPadButton('btn-right', 'right');
+
+    AFRAME.registerComponent('gamepad-mover', {
+      schema: {
+        rigId: { type: 'string', default: '#rig' },
+        speed: { type: 'number', default: 4.5 },
+        boundLimit: { type: 'number', default: 50 }
+      },
+
+      init: function () {
+        this.rigEl = document.querySelector(this.data.rigId);
+        this.forwardVec = new THREE.Vector3();
+        this.rightVec = new THREE.Vector3();
+        this.moveVec = new THREE.Vector3();
+      },
+
+      tick: function (time, timeDelta) {
+        if (!this.rigEl) return;
+
+        const inputForward = (moveState.forward ? 1 : 0) - (moveState.backward ? 1 : 0);
+        const inputRight = (moveState.right ? 1 : 0) - (moveState.left ? 1 : 0);
+        if (inputForward === 0 && inputRight === 0) return;
+
+        const dt = Math.min(timeDelta / 1000, 0.05);
+        const camObj = this.el.camera;
+        if (!camObj) return;
+
+        // Move along horizontal look direction so UP always goes forward where you face
+        camObj.getWorldDirection(this.forwardVec);
+        this.forwardVec.y = 0;
+        if (this.forwardVec.lengthSq() > 0.0001) {
+          this.forwardVec.normalize();
+        }
+
+        this.rightVec.crossVectors(this.forwardVec, this.rigEl.object3D.up).normalize();
+
+        this.moveVec
+          .set(0, 0, 0)
+          .addScaledVector(this.forwardVec, inputForward)
+          .addScaledVector(this.rightVec, inputRight);
+
+        if (this.moveVec.lengthSq() > 0.0001) {
+          this.moveVec.normalize().multiplyScalar(this.data.speed * dt);
+          const pos = this.rigEl.object3D.position;
+          const limit = this.data.boundLimit;
+          pos.x = THREE.Math.clamp(pos.x + this.moveVec.x, -limit, limit);
+          pos.z = THREE.Math.clamp(pos.z + this.moveVec.z, -limit, limit);
+        }
+      }
+    });
+  </script>
 </body>
 </html>
